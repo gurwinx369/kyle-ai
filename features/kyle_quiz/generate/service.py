@@ -1,3 +1,4 @@
+import asyncio
 import json
 import random
 import re
@@ -65,24 +66,37 @@ async def generate_quiz(
         transcript=data.transcript,
         role_context=role_context,
     )
-    raw = await generate(
-        system_instruction=system_instruction,
-        user_text="Generate the quiz question.",
-        temperature=0,  # deterministic — no random variance in quiz questions
-        posthog_distinct_id=user_id,
-        posthog_trace_id=trace_id,
-        posthog_properties={
-            "feature": "quiz_generate",
-            "env": ENV,
-        },
-    )
-    quiz = _parse_json(raw)
-    shuffled = _shuffle_quiz_options(quiz)
-    return QuizGenerateResponse(
-        question=shuffled["question"],
-        options=QuizOptions(**shuffled["options"]),
-        correct_answer=shuffled["correctAnswer"],
-        explanation=shuffled["explanation"],
-        conversation_id=trace_id,
+    last_err: Exception | None = None
+    for attempt in range(3):
+        raw = await generate(
+            system_instruction=system_instruction,
+            user_text="Generate the quiz question.",
+            temperature=0,  # deterministic — no random variance in quiz questions
+            response_mime_type="application/json",
+            posthog_distinct_id=user_id,
+            posthog_trace_id=trace_id,
+            posthog_properties={
+                "feature": "quiz_generate",
+                "env": ENV,
+            },
+        )
+        try:
+            quiz = _parse_json(raw)
+            shuffled = _shuffle_quiz_options(quiz)
+            return QuizGenerateResponse(
+                question=shuffled["question"],
+                options=QuizOptions(**shuffled["options"]),
+                correct_answer=shuffled["correctAnswer"],
+                explanation=shuffled["explanation"],
+                conversation_id=trace_id,
+            )
+        except (ValueError, json.JSONDecodeError, KeyError, TypeError) as exc:
+            last_err = exc
+            if attempt < 2:
+                await asyncio.sleep(0.5 * (attempt + 1))
+
+    raise RuntimeError(
+        f"Failed to generate a valid quiz question for concept {data.concept!r} "
+        f"after 3 attempts. Last error: {last_err}"
     )
 

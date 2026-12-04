@@ -91,6 +91,7 @@ async def _generate_one_item(
             system_instruction=system_instruction,
             user_text="Generate the quiz question.",
             temperature=0,
+            response_mime_type="application/json",
             posthog_distinct_id=user_id,
             posthog_trace_id=trace_id,
             posthog_properties={
